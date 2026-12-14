@@ -77,6 +77,34 @@ public final class BudgetFiles {
             publish(temp,target);
         } finally { Files.deleteIfExists(temp); }
     }
+    public Budget reset(Budget expected,Path backup) throws SQLException,IOException {
+        if(backup!=null) checkPath(backup);
+        return db.transaction(c -> {
+            if(backup!=null) {
+                try(var copy=readOnly(backup)) {
+                    if(!validateCopy(c,copy).equals(expected))
+                        throw new SQLException("Копия не совпадает с бюджетом. Сброс отменён.");
+                }
+            }
+            // Сверяем подтверждённый снимок уже под блокировкой записи.
+            try(var s=c.createStatement()) {
+                if(Database.number(s,"PRAGMA application_id")!=Database.APPLICATION_ID ||
+                   Database.number(s,"PRAGMA user_version")!=1 || expected.settings()==null ||
+                   !new BudgetRepository(c).read().equals(expected))
+                    throw new SQLException("Бюджет изменился. Откройте его заново перед сбросом.");
+                s.executeUpdate("DELETE FROM transactions");
+                s.executeUpdate("DELETE FROM categories");
+                s.executeUpdate("DELETE FROM participants");
+                s.executeUpdate("DELETE FROM app_settings");
+                s.executeUpdate("DELETE FROM sqlite_sequence WHERE name IN ('transactions','categories','participants')");
+            }
+            var empty=new BudgetRepository(c).read();
+            if(empty.settings()!=null || !empty.members().isEmpty() ||
+               !empty.categories().isEmpty() || !empty.entries().isEmpty())
+                throw new SQLException("Не удалось очистить все данные. Сброс отменён.");
+            return empty;
+        });
+    }
     private static Map<String,String> schema(Connection c) throws SQLException {
         var schema=new TreeMap<String,String>();
         try(var s=c.createStatement();var r=s.executeQuery("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")) {
@@ -97,29 +125,35 @@ public final class BudgetFiles {
                 throw new SQLException("Неверный тип категории операции.");
         }
     }
+    private static Budget validateCopy(Connection live,Connection copy) throws SQLException {
+        try(var s=copy.createStatement()) {
+            if(Database.number(s,"PRAGMA application_id")!=Database.APPLICATION_ID ||
+               Database.number(s,"PRAGMA user_version")!=1 || !schema(live).equals(schema(copy)))
+                throw new SQLException("Формат копии FamilyBudget не распознан.");
+            try(var r=s.executeQuery("PRAGMA integrity_check")) {
+                if(!r.next() || !"ok".equals(r.getString(1))) throw new SQLException("Нарушена целостность копии.");
+            }
+            try(var r=s.executeQuery("PRAGMA foreign_key_check")) {
+                if(r.next()) throw new SQLException("В копии нарушены связи между записями.");
+            }
+            Budget b=new BudgetRepository(copy).read();
+            if(b.settings()==null) throw new SQLException("В копии отсутствуют настройки бюджета.");
+            for(Category c:b.categories()) if(c.parent()!=null) {
+                var parent=b.category(c.parent());
+                if(parent.parent()!=null || parent.type()!=c.type()) throw new SQLException("Нарушена иерархия категорий.");
+            }
+            validateEntries(b);
+            return b;
+        }
+    }
     public void restore(Path source) throws IOException,SQLException {
         checkPath(source);
         if(!Files.isRegularFile(source)) throw new IOException("Файл копии не найден.");
         Path temp=Files.createTempFile("familybudget-restore-",".db");
         try {
             try(var in=readOnly(source)) { snapshot(in,temp); }
-            try(var live=db.open(); var copy=readOnly(temp); var s=copy.createStatement()) {
-                if(Database.number(s,"PRAGMA application_id")!=Database.APPLICATION_ID ||
-                   Database.number(s,"PRAGMA user_version")!=1 || !schema(live).equals(schema(copy)))
-                    throw new SQLException("Формат копии FamilyBudget не распознан.");
-                try(var r=s.executeQuery("PRAGMA integrity_check")) {
-                    if(!r.next() || !"ok".equals(r.getString(1))) throw new SQLException("Нарушена целостность копии.");
-                }
-                try(var r=s.executeQuery("PRAGMA foreign_key_check")) {
-                    if(r.next()) throw new SQLException("В копии нарушены связи между записями.");
-                }
-                Budget b=new BudgetRepository(copy).read();
-                if(b.settings()==null) throw new SQLException("В копии отсутствуют настройки бюджета.");
-                for(Category c:b.categories()) if(c.parent()!=null) {
-                    var parent=b.category(c.parent());
-                    if(parent.parent()!=null || parent.type()!=c.type()) throw new SQLException("Нарушена иерархия категорий.");
-                }
-                validateEntries(b);
+            try(var live=db.open(); var copy=readOnly(temp)) {
+                validateCopy(live,copy);
                 int result=live.unwrap(SQLiteConnection.class).getDatabase().restore("main",temp.toString(),null);
                 if(result!=0) throw new SQLException("Ошибка восстановления SQLite: "+result);
             }

@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "FamilyBudget"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 MAC = sys.platform == "darwin"
 arch = platform.machine().lower()
 if MAC and arch == "arm64":

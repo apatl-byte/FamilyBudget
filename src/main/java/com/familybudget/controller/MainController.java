@@ -84,8 +84,7 @@ public final class MainController {
     void refresh(int tab) throws SQLException {
         data=service.read();
         if(data.settings()==null) {
-            root.setLeft(null);
-            root.setCenter(setup());
+            showSetup();
             return;
         }
         var editor=new LedgerController(this);
@@ -122,6 +121,11 @@ public final class MainController {
             grid.add(cards[i],i,0);
         }
         return grid;
+    }
+    private void showSetup() {
+        tabs.getTabs().forEach(item -> item.setContent(null));
+        root.setLeft(null);
+        root.setCenter(setup());
     }
     private Node setup() {
         var mode=combo(List.of(Mode.values())); mode.setValue(Mode.COMMON);
@@ -260,6 +264,53 @@ public final class MainController {
             files.restore(file.toPath()); refresh(0);
         }
     }
+    private static ButtonType resetPrompt(String heading,String message,ButtonType... actions) {
+        var cancel=new ButtonType("Отмена",ButtonBar.ButtonData.CANCEL_CLOSE);
+        var alert=new Alert(Alert.AlertType.WARNING);
+        alert.setTitle("Сброс бюджета");
+        alert.setHeaderText(heading);
+        alert.setGraphic(iconTile(Icons.ALERT,"expense-icon"));
+        var pane=alert.getDialogPane();
+        pane.setPrefWidth(490);
+        var text=new Label(message);
+        text.setWrapText(true);
+        text.setMinHeight(Region.USE_PREF_SIZE);
+        pane.setContent(text);
+        pane.getButtonTypes().setAll(cancel);
+        pane.getButtonTypes().addAll(actions);
+        for(ButtonType action:actions) {
+            var button=(Button)pane.lookupButton(action);
+            button.setDefaultButton(false);
+            if(action.getButtonData()==ButtonBar.ButtonData.YES) button.getStyleClass().add("danger");
+        }
+        var stop=(Button)pane.lookupButton(cancel);
+        stop.setDefaultButton(true);
+        stop.setCancelButton(true);
+        alert.setOnShown(event -> stop.requestFocus());
+        return ThemeManager.show(alert).orElse(cancel);
+    }
+
+    private void resetBudget() throws Exception {
+        var save=new ButtonType("Создать копию",ButtonBar.ButtonData.OTHER);
+        var skip=new ButtonType("Без копии",ButtonBar.ButtonData.OTHER);
+        var choice=resetPrompt("Создать резервную копию?",
+            "При сбросе будут удалены все операции, участники, категории и настройки бюджета. "
+            +"Тема оформления сохранится. Для восстановления бюджета понадобится резервная копия.",save,skip);
+        File backup=null;
+        if(choice==save) {
+            backup=filePrompts.choose("Резервная копия","*.db",true);
+            if(backup==null) return;
+            files.backup(backup.toPath());
+        } else if(choice!=skip) return;
+
+        var erase=new ButtonType("Сбросить бюджет",ButtonBar.ButtonData.YES);
+        var status=backup==null ? "Новая резервная копия не создана." : "Резервная копия сохранена.";
+        if(resetPrompt("Удалить все данные бюджета?",status
+            +" После удаления откроется первоначальная настройка. Отменить удаление нельзя.",erase)!=erase) return;
+        data=files.reset(data,backup==null ? null : backup.toPath());
+        showSetup();
+    }
+
     private Node settings() {
         var code=combo(BudgetService.CURRENCIES); code.setValue(data.settings().currency());
         var save=button("Сохранить валюту",() -> { service.setCurrency(code.getValue()); refresh(6); });
@@ -284,6 +335,10 @@ public final class MainController {
                 var file=filePrompts.choose("Резервная копия","*.db",true);
                 if(file!=null) { files.backup(file.toPath()); backupStatus.setText("Копия сохранена: "+file.getName()); }
             }),button("Восстановить из копии",this::restore),backupStatus));
-        return scroll(page("Настройки",currency,appearance,export,backup));
+        var warning=label("Все данные бюджета будут удалены. Тема оформления сохранится.","muted");
+        warning.setWrapText(true);
+        var reset=card(label("Сброс бюджета","section-title"),warning,
+            destructive("Сбросить бюджет",this::resetBudget));
+        return scroll(page("Настройки",currency,appearance,export,backup,reset));
     }
 }

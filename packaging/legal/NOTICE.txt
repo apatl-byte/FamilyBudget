@@ -1,4 +1,4 @@
-FamilyBudget 1.0.0
+FamilyBudget 1.0.1
 The following third-party components are included.
 
 Eclipse Temurin, OpenJDK 25 runtime (selected modules)
