@@ -1,0 +1,76 @@
+name: Windows MSI
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          architecture: x64
+      - name: Locate WiX and build the installer
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:WIX) { $env:PATH = "$(Join-Path $env:WIX 'bin');$env:PATH" }
+          Get-Command candle.exe, light.exe, java.exe, jpackage.exe, mvn.cmd
+          python packaging/build.py
+      - name: Verify checksum, install, open and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-Item target/dist/*.msi).FullName
+          $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
+          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
+          function Invoke-Installer([string]$action) {
+            $process = Start-Process msiexec.exe -ArgumentList "$action `"$msi`" /qn /norestart" -PassThru -Wait
+            if ($process.ExitCode -notin @(0,3010)) { throw "msiexec returned $($process.ExitCode)" }
+          }
+          Invoke-Installer '/i'
+          $app = $null
+          try {
+            $exe = Get-ChildItem $env:LOCALAPPDATA -Filter FamilyBudget.exe -File -Recurse -ErrorAction SilentlyContinue |
+              Where-Object { Test-Path (Join-Path $_.DirectoryName 'runtime/bin/server/jvm.dll') } |
+              Select-Object -First 1
+            if (!$exe) { throw 'Installed application not found' }
+            $env:FAMILYBUDGET_DB = Join-Path $env:RUNNER_TEMP 'startup.db'
+            Start-Process $exe.FullName
+            for ($n = 0; $n -lt 60; $n++) {
+              Start-Sleep -Seconds 1
+              $app = Get-Process -Name FamilyBudget -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq $exe.FullName -and $_.MainWindowTitle -eq 'FamilyBudget — Семейный бюджет' } |
+                Select-Object -First 1
+              if ($app) { break }
+            }
+            if (!$app) { throw 'Main window not found' }
+            if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000)) { throw 'Application failed to close' }
+            python -c "import os,sqlite3; db=sqlite3.connect(os.environ['FAMILYBUDGET_DB']); assert db.execute('pragma application_id').fetchone()==(1178751559,); assert db.execute('pragma integrity_check').fetchone()==('ok',); assert db.execute('select count(*) from transactions').fetchone()==(0,)"
+            if ($LASTEXITCODE) { throw 'SQLite check failed' }
+          } finally {
+            if ($exe) {
+              Get-Process -Name FamilyBudget -ErrorAction SilentlyContinue |
+                Where-Object { $_.Path -eq $exe.FullName } | Stop-Process -Force
+            }
+            Invoke-Installer '/x'
+          }
+          if (Test-Path $exe.FullName) { throw 'Executable remains after uninstall' }
+      - name: Save verified MSI and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FamilyBudget-Windows-x64
+          path: |
+            target/dist/*.msi
+            target/dist/*.msi.sha256
+          if-no-files-found: error
+          retention-days: 14

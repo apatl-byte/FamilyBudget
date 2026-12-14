@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.scene.layout.BorderPane?>
+<?import javafx.scene.control.TabPane?>
+<?import javafx.scene.control.Tab?>
+<BorderPane xmlns="http://javafx.com/javafx/25" xmlns:fx="http://javafx.com/fxml/1">
+    <center>
+        <TabPane tabClosingPolicy="UNAVAILABLE">
+            <tabs>
+                <Tab text="Главная"/>
+                <Tab text="Операции"/>
+                <Tab text="История"/>
+                <Tab text="Статистика"/>
+                <Tab text="Категории"/>
+                <Tab text="Участники"/>
+                <Tab text="Настройки"/>
+            </tabs>
+        </TabPane>
+    </center>
+</BorderPane>

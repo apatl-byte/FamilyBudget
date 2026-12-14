@@ -1,0 +1,16 @@
+FamilyBudget 1.0.0
+The following third-party components are included.
+
+Eclipse Temurin, OpenJDK 25 runtime (selected modules)
+https://github.com/adoptium/temurin25-binaries
+https://github.com/adoptium/jdk25u
+See the legal directory of the bundled runtime for module-specific notices.
+
+OpenJFX 25.0.5.1 (base, controls, fxml, graphics)
+https://github.com/openjdk/jfx25u/tree/66692302df426ed26782d7f2afacf21dcda71316
+See the javafx directory for the OpenJFX license and third-party notices.
+
+Xerial SQLite JDBC 3.54.1.0
+https://github.com/xerial/sqlite-jdbc/tree/3.54.1.0
+See META-INF/maven/org.xerial/sqlite-jdbc/LICENSE and LICENSE.zentus in sqlite-jdbc.jar.
+SQLite: https://sqlite.org/copyright.html
